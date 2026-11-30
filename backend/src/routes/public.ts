@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { App } from "./types";
 import { fxRate, notFound } from "../lib/util";
+import { depositPercentFor } from "../lib/orders";
 import { chainEnabled, explorerContract, operatorAddress } from "../lib/stellar";
 
 export const pub = new Hono<App>();
@@ -28,7 +29,7 @@ pub.get("/stellar", (c) => c.json(chainEnabled(c.env) ? {
 
 pub.get("/fx", (c) => c.json({ USD_NGN: fxRate(c.env, "NGN"), USD_GHS: fxRate(c.env, "GHS"), spreadPercent: 1.5 }));
 
-const storeCols = "s.id, s.slug, s.name, s.bio, s.country, s.city, s.logo_key, s.cover_key, s.verified";
+const storeCols = "s.id, s.slug, s.name, s.bio, s.country, s.city, s.logo_key, s.cover_key, s.verified, s.category";
 
 pub.get("/stores", async (c) => {
   const q = (c.req.query("q") ?? "").trim();
@@ -47,7 +48,7 @@ pub.get("/stores", async (c) => {
 pub.get("/stores/:slug", async (c) => {
   const store = await c.env.DB.prepare(`SELECT ${storeCols} FROM stores s WHERE s.slug=? AND s.active=1`).bind(c.req.param("slug")).first();
   if (!store) throw notFound("Store not found");
-  const { results: products } = await c.env.DB.prepare("SELECT id,name,description,price_cents,min_qty,lead_days,image_key FROM products WHERE store_id=? AND active=1 ORDER BY created_at DESC")
+  const { results: products } = await c.env.DB.prepare("SELECT id,name,description,price_cents,min_qty,lead_days,image_key,category FROM products WHERE store_id=? AND active=1 ORDER BY created_at DESC")
     .bind(store.id as string).all();
   const { results: pools } = await c.env.DB.prepare(
     `SELECT pl.id, pl.product_id, pl.target_qty, pl.ends_at,
@@ -55,7 +56,8 @@ pub.get("/stores/:slug", async (c) => {
        (SELECT COUNT(*) FROM orders o WHERE o.pool_id=pl.id AND o.status!='cancelled') AS members
      FROM pools pl WHERE pl.store_id=? AND pl.status='open' AND pl.ends_at>unixepoch()`,
   ).bind(store.id as string).all();
-  return c.json({ store, products, pools });
+  const owner = await c.env.DB.prepare("SELECT owner_id FROM stores WHERE id=?").bind(store.id as string).first<{ owner_id: string }>();
+  return c.json({ store, products, pools, depositPct: await depositPercentFor(c.env, owner!.owner_id) });
 });
 
 pub.get("/media/*", async (c) => {

@@ -24,7 +24,9 @@ class CheckoutArgs {
   final String storeName;
   final List<CheckoutLine> lines;
   final String? poolId;
-  CheckoutArgs({required this.storeId, required this.storeName, required this.lines, this.poolId});
+  /// share of the order released to the supplier when they accept (set by their track record)
+  final int depositPct;
+  CheckoutArgs({required this.storeId, required this.storeName, required this.lines, this.poolId, this.depositPct = 30});
 }
 
 final fxProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) => Api.i.get('/fx'));
@@ -52,7 +54,8 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
 
   int get subtotal => widget.args.lines.fold(0, (a, l) => a + l.unitCents * l.qty);
   int get fee => (subtotal * 0.015).round();
-  int get deposit => (subtotal * 0.30).round();
+  int get depositPct => widget.args.depositPct;
+  int get deposit => (subtotal * depositPct / 100).round();
 
   Future<void> _place() async {
     setState(() => busy = true);
@@ -108,7 +111,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
           const SectionLabel('How your money is protected'),
           KtCard(color: KT.mint, child: Column(children: [
             _Step(Icons.lock_rounded, 'Today', 'Your ${usd(total)} goes into escrow. The supplier can\'t touch it yet.'),
-            _Step(Icons.handshake_rounded, 'Supplier accepts', '${usd(deposit)} (30%) is released so they can start production.'),
+            _Step(Icons.handshake_rounded, 'Supplier accepts', '${usd(deposit)} ($depositPct%) is released so they can start production.'),
             _Step(Icons.fact_check_rounded, 'After inspection', 'The remaining ${usd(subtotal - deposit)} is released only if your goods pass.'),
             _Step(Icons.replay_rounded, 'If it goes wrong', 'Missed deadline or failed inspection? The locked balance comes back to you.', last: true),
           ])),

@@ -336,8 +336,8 @@ class _StellarProof extends StatelessWidget {
   static const _titles = {
     'convert': 'Naira converted to USDC',
     'fund': 'Locked in the smart contract',
-    'accept': '30% deposit paid to supplier',
-    'release': '70% balance paid after inspection',
+    'accept': 'Deposit paid to supplier',
+    'release': 'Balance paid after inspection',
     'refund': 'Refunded by the contract',
     'expire': 'Deadline refund by the contract',
   };

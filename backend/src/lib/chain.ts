@@ -9,6 +9,7 @@ import type { Env } from "./env";
 import { addEvent, creditOffchainPayouts, getOrder, type Order } from "./orders";
 import { now, uid } from "./util";
 import * as st from "./stellar";
+import { emailEscrowLocked } from "./email";
 
 type ChainState = "none" | "funded" | "accepted" | "released" | "refunded" | "offchain";
 
@@ -70,10 +71,11 @@ export async function syncChain(env: Env, orderId: string): Promise<void> {
       const refundTo = o.funding === "usdc" && p.buyer ? p.buyer : op;
       const hash = await st.escrowFund(env, {
         orderId: o.id, buyer: p.buyer ?? op, seller: p.seller, refundTo, amountCents: o.subtotal_cents,
-        depositPct: Number(env.DEPOSIT_PERCENT), acceptBy: o.accept_by, leadDays: o.lead_days,
+        depositPct: o.deposit_pct ?? Number(env.DEPOSIT_PERCENT), acceptBy: o.accept_by, leadDays: o.lead_days,
       });
       await record(env, o, "fund", hash, o.subtotal_cents, `$${(o.subtotal_cents / 100).toFixed(2)} locked in the escrow contract`, "funded");
       state = "funded";
+      await emailEscrowLocked(env, o.id, st.explorerTx(env, hash));
     }
     if (state === "funded" && (want === "accepted" || want === "released")) {
       const hash = await st.escrowAccept(env, o.id);

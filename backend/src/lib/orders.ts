@@ -6,13 +6,14 @@ import * as fossa from "./fossapay";
 import * as yc from "./yellowcard";
 import { creditWallet, debitWallet, ngn } from "./naira";
 import { syncChain, syncPendingChain, usesChain } from "./chain";
+import { emailOrderFailed, emailOrderPaid, emailEscrowLocked } from "./email";
 
 export type Order = {
   id: string; ref: string; store_id: string; buyer_id: string; vendor_id: string; pool_id: string | null; status: string;
   subtotal_cents: number; fee_cents: number; total_cents: number; deposit_cents: number; balance_cents: number;
   funding: string | null; pay_currency: string | null; pay_amount_minor: number | null; paystack_ref: string | null; fossa_ref: string | null;
   accept_by: number; ship_by: number | null; lead_days: number; proof_keys: string; created_at: number; updated_at: number;
-  chain_state?: string; chain_error?: string | null;
+  chain_state?: string; chain_error?: string | null; deposit_pct?: number | null;
 };
 
 const DAY = 86400;
@@ -54,6 +55,20 @@ async function revenue(env: Env, kind: string, cents: number, ids: { orderId?: s
 
 // ---------- creating an order ----------
 
+/** Deposit % for a supplier, from their record on Kontena. New suppliers get a small deposit so a runaway costs little;
+ *  it grows as they complete orders. Each failed inspection or missed deadline counts against them. */
+export async function depositPercentFor(env: Env, vendorId: string): Promise<number> {
+  const top = Number(env.DEPOSIT_PERCENT);
+  const first = Math.min(top, Number(env.DEPOSIT_FIRST_PERCENT ?? 10));
+  const mid = Math.min(top, Number(env.DEPOSIT_MID_PERCENT ?? 20));
+  const r = await env.DB.prepare(
+    `SELECT SUM(CASE WHEN status IN ('shipped','delivered') THEN 1 ELSE 0 END) AS good,
+            SUM(CASE WHEN status='refunded' AND id IN (SELECT order_id FROM order_events WHERE type IN ('inspection_failed','missed_deadline')) THEN 1 ELSE 0 END) AS bad
+       FROM orders WHERE vendor_id=?`).bind(vendorId).first<{ good: number | null; bad: number | null }>();
+  const score = Math.max(0, (r?.good ?? 0) - 3 * (r?.bad ?? 0));
+  return score < 3 ? first : score < 10 ? mid : top;
+}
+
 export async function createOrder(env: Env, buyerId: string, a: { storeId: string; items: { productId: string; qty: number }[]; poolId?: string }) {
   if (!a.items.length) throw bad("Cart is empty");
   const store = await env.DB.prepare("SELECT * FROM stores WHERE id=? AND active=1").bind(a.storeId).first<{ id: string; owner_id: string; name: string }>();
@@ -69,16 +84,17 @@ export async function createOrder(env: Env, buyerId: string, a: { storeId: strin
   }
   const subtotal = lines.reduce((s, l) => s + l.unit * l.qty, 0);
   const fee = pct(subtotal, Number(env.PLATFORM_FEE_PERCENT));
-  const deposit = pct(subtotal, Number(env.DEPOSIT_PERCENT));
+  const depositPct = await depositPercentFor(env, store.owner_id);
+  const deposit = pct(subtotal, depositPct);
   const id = uid();
   const { orderRef } = await import("./util");
   const ref = orderRef();
   const t = now();
   const lead = Math.max(...lines.map((l) => l.lead));
   await env.DB.batch([
-    env.DB.prepare(`INSERT INTO orders (id,ref,store_id,buyer_id,vendor_id,pool_id,status,subtotal_cents,fee_cents,total_cents,deposit_cents,balance_cents,accept_by,lead_days,created_at,updated_at)
-      VALUES (?,?,?,?,?,?, 'awaiting_payment', ?,?,?,?,?, ?,?,?,?)`)
-      .bind(id, ref, store.id, buyerId, store.owner_id, a.poolId ?? null, subtotal, fee, subtotal + fee, deposit, subtotal - deposit, t + 3 * DAY, lead, t, t),
+    env.DB.prepare(`INSERT INTO orders (id,ref,store_id,buyer_id,vendor_id,pool_id,status,subtotal_cents,fee_cents,total_cents,deposit_cents,balance_cents,deposit_pct,accept_by,lead_days,created_at,updated_at)
+      VALUES (?,?,?,?,?,?, 'awaiting_payment', ?,?,?,?,?,?, ?,?,?,?)`)
+      .bind(id, ref, store.id, buyerId, store.owner_id, a.poolId ?? null, subtotal, fee, subtotal + fee, deposit, subtotal - deposit, depositPct, t + 3 * DAY, lead, t, t),
     ...lines.map((l) => env.DB.prepare("INSERT INTO order_items (id,order_id,product_id,name,unit_cents,qty) VALUES (?,?,?,?,?,?)").bind(uid(), id, l.productId, l.name, l.unit, l.qty)),
   ]);
   await addEvent(env, id, "created", "Order created");
@@ -106,7 +122,12 @@ export async function startWalletPayment(env: Env, o: Order, buyerId: string, co
   if (o.status !== "awaiting_payment") throw bad("Order is not awaiting payment");
   if (country !== "NG") throw bad("The Naira wallet is for Nigeria only");
   const minor = usdToMinor(env, o.total_cents, "NGN");
-  await debitWallet(env, buyerId, "order_payment", minor, o.id, { orderId: o.id, note: `Order ${o.ref}` });
+  try {
+    await debitWallet(env, buyerId, "order_payment", minor, o.id, { orderId: o.id, note: `Order ${o.ref}` });
+  } catch (e) {
+    await emailOrderFailed(env, o.id, e instanceof HttpError ? e.message : "Wallet payment failed", `wallet:${Math.floor(now() / 60)}`);
+    throw e;
+  }
   const claimed = await env.DB.prepare("UPDATE orders SET funding='wallet', pay_currency='NGN', pay_amount_minor=?, updated_at=? WHERE id=? AND status='awaiting_payment' AND funding IS NULL")
     .bind(minor, now(), o.id).run();
   if (!(claimed.meta.changes ?? 0)) {
@@ -135,6 +156,7 @@ export async function startUsdcPayment(env: Env, o: Order, buyer: { fossa_custom
     await fossa.sendUsdc(env, { customerId: buyer.fossa_customer_id, recipient: env.PLATFORM_STELLAR_ADDRESS, amountUsd: gross, memo: o.ref });
   } catch (e) {
     await env.DB.prepare("UPDATE orders SET funding=NULL, pay_currency=NULL, pay_amount_minor=NULL, updated_at=? WHERE id=?").bind(now(), o.id).run();
+    await emailOrderFailed(env, o.id, "The USDC transfer could not be sent", `usdc:${Math.floor(now() / 60)}`);
     throw e;
   }
   await addEvent(env, o.id, "payment_sent", "USDC transfer submitted. Waiting for network confirmation.");
@@ -149,7 +171,20 @@ export async function markFunded(env: Env, orderId: string, how: string) {
   await addEvent(env, orderId, "funded", `Payment received (${how}). Held in escrow.`);
   await notify(env, o.vendor_id, "New order funded", `${o.ref} · ${money(o.total_cents)} is in escrow. Accept to receive your ${money(o.deposit_cents)} deposit.`, orderId);
   await notify(env, o.buyer_id, "Payment received", `${o.ref} is funded and protected until your goods are inspected.`, orderId);
+  await emailOrderPaid(env, orderId);
   await syncChain(env, orderId);
+  // Escrow email: on-chain orders send it from chain.ts when the fund tx lands. Off-chain orders are in escrow right now.
+  const after = await getOrder(env, orderId);
+  if (after && (after.chain_state === "offchain" || after.chain_state === "none") && !(await usesChain(env, after))) await emailEscrowLocked(env, orderId);
+}
+
+/** A payment attempt failed at the provider (card declined, bank transfer expired). Emails the buyer once per attempt. */
+export async function markPaymentFailed(env: Env, orderId: string, reason: string, key: string) {
+  const o = await getOrder(env, orderId);
+  if (!o || o.status !== "awaiting_payment") return;
+  await addEvent(env, orderId, "payment_failed", reason);
+  await notify(env, o.buyer_id, "Payment failed", `${o.ref}: ${reason}. Tap to try again.`, orderId);
+  await emailOrderFailed(env, orderId, reason, key);
 }
 
 // ---------- vendor + inspection steps ----------

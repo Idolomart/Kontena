@@ -20,6 +20,8 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
   late final price = TextEditingController(text: widget.existing == null ? '' : (widget.existing!.i('price_cents') / 100).toStringAsFixed(2));
   late final minQty = TextEditingController(text: '${widget.existing?.i('min_qty', 1) ?? 1}');
   late final lead = TextEditingController(text: '${widget.existing?.i('lead_days', 21) ?? 21}');
+  late final category = TextEditingController(text: widget.existing?.s('category'));
+  static const _cats = ['Phones & accessories', 'Fashion & clothing', 'Beauty & care', 'Home & kitchen', 'Electronics', 'Food & groceries', 'Auto parts', 'Hardware'];
   String? imageKey;
   bool active = true;
   bool busy = false;
@@ -37,7 +39,7 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
     if (name.text.trim().isEmpty || p <= 0) return toast(context, 'Add a name and a price above \$0.');
     final body = {
       'name': name.text.trim(), 'description': desc.text.trim(), 'priceUsd': p,
-      'minQty': int.tryParse(minQty.text) ?? 1, 'leadDays': int.tryParse(lead.text) ?? 21,
+      'category': category.text.trim(), 'minQty': int.tryParse(minQty.text) ?? 1, 'leadDays': int.tryParse(lead.text) ?? 21,
       if (imageKey != null && imageKey!.isNotEmpty) 'imageKey': imageKey, if (editing) 'active': active,
     };
     setState(() => busy = true);
@@ -72,13 +74,25 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
           const SizedBox(height: 20),
           KtField(name, 'Product name'),
           KtField(desc, 'Description', maxLines: 3),
+          Text('CATEGORY', style: KT.label),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final c in _cats) ChoiceChip(
+              label: Text(c, style: TextStyle(fontWeight: FontWeight.w700, color: category.text == c ? Colors.white : KT.ink)),
+              selected: category.text == c, showCheckmark: false, selectedColor: KT.ink, backgroundColor: Colors.white,
+              side: const BorderSide(color: KT.line), shape: const StadiumBorder(),
+              onSelected: (_) => setState(() => category.text = category.text == c ? '' : c),
+            ),
+          ]),
+          const SizedBox(height: 12),
+          KtField(category, 'Or type your own category', onChanged: (_) => setState(() {})),
           KtField(price, 'Price per unit (USD)', prefix: '\$ ', keyboard: const TextInputType.numberWithOptions(decimal: true)),
           Row(children: [
             Expanded(child: KtField(minQty, 'Minimum order', keyboard: TextInputType.number)),
             const SizedBox(width: 12),
             Expanded(child: KtField(lead, 'Lead time (days)', keyboard: TextInputType.number)),
           ]),
-          Text('Buyers pay into escrow. You get a 30% deposit when you accept, and the rest after inspection. Lead time sets your shipping deadline.', style: KT.small),
+          Text('Buyers pay into escrow. You get a ${ref.watch(vendorStoreProvider).asData?.value.i('depositPct', 10) ?? 10}% deposit when you accept, and the rest after inspection. Complete orders to unlock a bigger deposit. Lead time sets your shipping deadline.', style: KT.small),
           if (editing) SwitchListTile(contentPadding: EdgeInsets.zero, value: active, activeColor: KT.orange, onChanged: (v) => setState(() => active = v), title: const Text('Visible on my store', style: TextStyle(fontWeight: FontWeight.w800))),
           const SizedBox(height: 20),
           KtButton(editing ? 'Save changes' : 'Add product', kind: BtnKind.orange, loading: busy, onPressed: _save),

@@ -29,6 +29,14 @@ FOSSAPAY_WALLETS_ENABLED: string;  /** Stellar address of that treasury wallet *
   YELLOWCARD_API_KEY?: string;
   YELLOWCARD_SECRET?: string;
   FCM_SERVICE_ACCOUNT_JSON?: string;
+  /** Resend API key (wrangler secret). Unset = emails are skipped. */
+  RESEND_API_KEY?: string;
+  /** e.g. "Kontena <orders@kontena.store>" (domain must be verified in Resend) */
+  EMAIL_FROM?: string;
+  EMAIL_REPLY_TO?: string;
+  /** deposit % by supplier track record (completed orders): <3 -> FIRST, <10 -> MID, else DEPOSIT_PERCENT */
+  DEPOSIT_FIRST_PERCENT?: string;
+  DEPOSIT_MID_PERCENT?: string;
   /** comma separated Firebase UIDs allowed to run inspections */
   ADMIN_UIDS?: string;
   /** buyers may approve inspections themselves up to this many USD cents */

@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { App } from "./types";
 import { hmacHex, now, safeEqual } from "../lib/util";
-import { finishWithdrawal, markFunded } from "../lib/orders";
+import { finishWithdrawal, markFunded, markPaymentFailed } from "../lib/orders";
 import type { Env } from "../lib/env";
 import { creditFromTransfer, creditWallet, failAssignedAccount, storeAssignedAccount } from "../lib/naira";
 
@@ -34,6 +34,10 @@ webhooks.post("/paystack", async (c) => {
       // a bank transfer into the user's personal Kontena account number
       await creditFromTransfer(c.env, { customerCode: d.customer?.customer_code, email: d.customer?.email }, d.amount, d.reference);
     }
+  } else if (ev.event === "charge.failed") {
+    const d = ev.data;
+    const o = await c.env.DB.prepare("SELECT id FROM orders WHERE paystack_ref=?").bind(d.reference).first<{ id: string }>();
+    if (o) await markPaymentFailed(c.env, o.id, String(d.gateway_response || d.message || "The payment was declined"), `ps:${d.reference}`);
   } else if (ev.event === "dedicatedaccount.assign.success") {
     const d = ev.data;
     if (d.dedicated_account) await storeAssignedAccount(c.env, { customerCode: d.customer?.customer_code, email: d.customer?.email }, d.dedicated_account);

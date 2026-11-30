@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { App } from "./types";
 import { bad, forbidden, notFound, now, slugify, uid } from "../lib/util";
-import { getOrder, vendorAccept, vendorReady } from "../lib/orders";
+import { depositPercentFor, getOrder, vendorAccept, vendorReady } from "../lib/orders";
 import { checkProof } from "../lib/messages";
 
 export const vendor = new Hono<App>();
@@ -14,7 +14,7 @@ async function myStore(c: { env: App["Bindings"]; get: (k: "user") => App["Varia
 
 vendor.post("/store", async (c) => {
   const u = c.get("user");
-  const b = await c.req.json<{ name: string; bio?: string; city?: string; logoKey?: string; coverKey?: string; slug?: string }>();
+  const b = await c.req.json<{ name: string; bio?: string; city?: string; logoKey?: string; coverKey?: string; slug?: string; category?: string; sellsOn?: string }>();
   if (!b.name?.trim()) throw bad("Store name required");
   if (await c.env.DB.prepare("SELECT 1 FROM stores WHERE owner_id=?").bind(u.id).first()) throw bad("You already have a store");
   const base = slugify(b.slug || b.name);
@@ -22,8 +22,8 @@ vendor.post("/store", async (c) => {
   for (let i = 2; await c.env.DB.prepare("SELECT 1 FROM stores WHERE slug=?").bind(slug).first(); i++) slug = `${base}-${i}`;
   const id = uid();
   await c.env.DB.batch([
-    c.env.DB.prepare("INSERT INTO stores (id,owner_id,slug,name,bio,country,city,logo_key,cover_key,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
-      .bind(id, u.id, slug, b.name.trim(), b.bio ?? "", u.country, b.city ?? u.city ?? "", b.logoKey ?? null, b.coverKey ?? null, now()),
+    c.env.DB.prepare("INSERT INTO stores (id,owner_id,slug,name,bio,country,city,logo_key,cover_key,category,sells_on,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
+      .bind(id, u.id, slug, b.name.trim(), b.bio ?? "", u.country, b.city ?? u.city ?? "", b.logoKey ?? null, b.coverKey ?? null, (b.category ?? "").slice(0, 60), (b.sellsOn ?? "").slice(0, 60), now()),
     c.env.DB.prepare("UPDATE users SET role='vendor' WHERE id=? AND role!='admin'").bind(u.id),
   ]);
   return c.json({ id, slug, link: `${c.env.SITE_URL}/s/${slug}` });
@@ -31,9 +31,9 @@ vendor.post("/store", async (c) => {
 
 vendor.get("/store", async (c) => {
   const s = await myStore(c);
-  const full = await c.env.DB.prepare("SELECT id,slug,name,bio,country,city,logo_key,cover_key,verified FROM stores WHERE id=?").bind(s.id).first();
+  const full = await c.env.DB.prepare("SELECT id,slug,name,bio,country,city,logo_key,cover_key,verified,category,sells_on FROM stores WHERE id=?").bind(s.id).first();
   const { results: products } = await c.env.DB.prepare("SELECT * FROM products WHERE store_id=? ORDER BY created_at DESC").bind(s.id).all();
-  return c.json({ store: full, link: `${c.env.SITE_URL}/s/${s.slug}`, products });
+  return c.json({ store: full, link: `${c.env.SITE_URL}/s/${s.slug}`, products, depositPct: await depositPercentFor(c.env, c.get("user").id) });
 });
 
 vendor.patch("/store", async (c) => {
@@ -44,15 +44,15 @@ vendor.patch("/store", async (c) => {
   return c.json({ ok: true });
 });
 
-type ProductBody = { name: string; description?: string; priceUsd: number; minQty?: number; leadDays?: number; imageKey?: string; active?: boolean };
+type ProductBody = { name: string; description?: string; priceUsd: number; minQty?: number; leadDays?: number; imageKey?: string; active?: boolean; category?: string };
 
 vendor.post("/products", async (c) => {
   const s = await myStore(c);
   const b = await c.req.json<ProductBody>();
   if (!b.name?.trim() || !(b.priceUsd > 0)) throw bad("Name and a price above $0 are required");
   const id = uid();
-  await c.env.DB.prepare("INSERT INTO products (id,store_id,name,description,price_cents,min_qty,lead_days,image_key,created_at) VALUES (?,?,?,?,?,?,?,?,?)")
-    .bind(id, s.id, b.name.trim(), b.description ?? "", Math.round(b.priceUsd * 100), Math.max(1, b.minQty ?? 1), Math.max(1, b.leadDays ?? 21), b.imageKey ?? null, now()).run();
+  await c.env.DB.prepare("INSERT INTO products (id,store_id,name,description,price_cents,min_qty,lead_days,image_key,category,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
+    .bind(id, s.id, b.name.trim(), b.description ?? "", Math.round(b.priceUsd * 100), Math.max(1, b.minQty ?? 1), Math.max(1, b.leadDays ?? 21), b.imageKey ?? null, (b.category ?? "").trim().slice(0, 40), now()).run();
   return c.json({ id });
 });
 
@@ -60,8 +60,8 @@ vendor.patch("/products/:id", async (c) => {
   const s = await myStore(c);
   const b = await c.req.json<Partial<ProductBody>>();
   const r = await c.env.DB.prepare(
-    "UPDATE products SET name=COALESCE(?,name), description=COALESCE(?,description), price_cents=COALESCE(?,price_cents), min_qty=COALESCE(?,min_qty), lead_days=COALESCE(?,lead_days), image_key=COALESCE(?,image_key), active=COALESCE(?,active) WHERE id=? AND store_id=?",
-  ).bind(b.name ?? null, b.description ?? null, b.priceUsd ? Math.round(b.priceUsd * 100) : null, b.minQty ?? null, b.leadDays ?? null, b.imageKey ?? null, b.active === undefined ? null : b.active ? 1 : 0, c.req.param("id"), s.id).run();
+    "UPDATE products SET name=COALESCE(?,name), description=COALESCE(?,description), price_cents=COALESCE(?,price_cents), min_qty=COALESCE(?,min_qty), lead_days=COALESCE(?,lead_days), image_key=COALESCE(?,image_key), category=COALESCE(?,category), active=COALESCE(?,active) WHERE id=? AND store_id=?",
+  ).bind(b.name ?? null, b.description ?? null, b.priceUsd ? Math.round(b.priceUsd * 100) : null, b.minQty ?? null, b.leadDays ?? null, b.imageKey ?? null, b.category?.trim().slice(0, 40) ?? null, b.active === undefined ? null : b.active ? 1 : 0, c.req.param("id"), s.id).run();
   if (!(r.meta.changes ?? 0)) throw notFound();
   return c.json({ ok: true });
 });

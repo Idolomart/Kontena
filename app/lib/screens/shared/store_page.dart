@@ -25,6 +25,7 @@ class StorePage extends ConsumerStatefulWidget {
 
 class _StorePageState extends ConsumerState<StorePage> {
   final Map<String, int> cart = {};
+  String? cat;
 
   int _subtotal(List<Map<String, dynamic>> products) {
     var t = 0;
@@ -56,7 +57,7 @@ class _StorePageState extends ConsumerState<StorePage> {
       for (final p in products)
         if ((cart[p.s('id')] ?? 0) > 0) CheckoutLine(p.s('id'), p.s('name'), p.i('price_cents'), cart[p.s('id')]!, p.i('lead_days')),
     ];
-    context.push('/checkout', extra: CheckoutArgs(storeId: store.s('id'), storeName: store.s('name'), lines: lines));
+    context.push('/checkout', extra: CheckoutArgs(storeId: store.s('id'), storeName: store.s('name'), lines: lines, depositPct: store.i('depositPct', 30)));
   }
 
   void _setQty(Map<String, dynamic> p, int q) {
@@ -84,8 +85,10 @@ class _StorePageState extends ConsumerState<StorePage> {
         loading: () => const Loading(),
         error: (e, _) => ErrorBox(e, retry: () => ref.invalidate(storeProvider(widget.slug))),
         data: (d) {
-          final store = d.m('store');
+          final store = {...d.m('store'), 'depositPct': d.i('depositPct', 30)};
           final products = d.list('products');
+          final cats = <String>{for (final p in products) if (p.s('category').isNotEmpty) p.s('category')}.toList();
+          final shown = cat == null ? products : [for (final p in products) if (p.s('category') == cat) p];
           final pools = d.list('pools');
           final subtotal = _subtotal(products);
           return Stack(children: [
@@ -101,15 +104,38 @@ class _StorePageState extends ConsumerState<StorePage> {
                         store: store, onNeedAuth: _requireAuth),
                   ],
                   const SectionLabel('Products'),
+                  if (cats.length > 1) SizedBox(height: 44, child: ListView(scrollDirection: Axis.horizontal, children: [
+                    for (final c in [null, ...cats]) Padding(padding: const EdgeInsets.only(right: 8, bottom: 8), child: ChoiceChip(
+                      label: Text(c ?? 'All', style: TextStyle(fontWeight: FontWeight.w800, color: cat == c ? Colors.white : KT.ink)),
+                      selected: cat == c, showCheckmark: false, selectedColor: KT.ink, backgroundColor: Colors.white,
+                      side: const BorderSide(color: KT.line), shape: const StadiumBorder(),
+                      onSelected: (_) => setState(() => cat = c),
+                    )),
+                  ])),
                   if (products.isEmpty)
                     const EmptyState(icon: Icons.inventory_2_outlined, title: 'No products yet', body: 'This supplier hasn\'t listed anything yet.')
                   else
-                    for (final p in products) _ProductTile(p, qty: cart[p.s('id')] ?? 0, onQty: (q) => _setQty(p, q), onAsk: () => _message(store, p)),
+                    for (final p in shown) _ProductTile(p, qty: cart[p.s('id')] ?? 0, onQty: (q) => _setQty(p, q), onAsk: () => _message(store, p)),
                   const SizedBox(height: 18),
                   KtCard(color: KT.mint, child: Row(children: [
                     const Icon(Icons.lock_rounded, color: KT.green),
                     const SizedBox(width: 12),
-                    Expanded(child: Text('Your payment is held in escrow. Only a 30% deposit goes to the supplier up front. The rest is released after inspection.', style: KT.body.copyWith(color: KT.ink, fontSize: 13.5))),
+                    Expanded(child: Text('Your payment is held in escrow. Only a ${store.i('depositPct', 30)}% deposit goes to the supplier up front. The rest is released after inspection.', style: KT.body.copyWith(color: KT.ink, fontSize: 13.5))),
+                  ])),
+                  const SectionLabel('Ways to pay'),
+                  KtCard(child: Column(children: [
+                    for (final m in const [
+                      (Icons.credit_card_rounded, 'Cards', 'Mastercard, Visa, Verve'),
+                      (Icons.account_balance_rounded, 'Bank transfer', 'Pay from any bank app'),
+                      (Icons.account_balance_wallet_rounded, 'Kontena wallet', 'Naira wallet or USDC'),
+                    ]) Padding(padding: const EdgeInsets.symmetric(vertical: 7), child: Row(children: [
+                      Container(padding: const EdgeInsets.all(8), decoration: BoxDecoration(color: KT.mint, borderRadius: BorderRadius.circular(12)), child: Icon(m.$1, color: KT.green, size: 20)),
+                      const SizedBox(width: 12),
+                      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text(m.$2, style: const TextStyle(fontWeight: FontWeight.w800)), Text(m.$3, style: KT.small),
+                      ])),
+                      const Icon(Icons.check_circle_rounded, color: KT.green, size: 20),
+                    ])),
                   ])),
                 ])),
               ]),
@@ -270,7 +296,7 @@ class _PoolCard extends ConsumerWidget {
             if (q < min) { toast(ctx, 'Minimum is $min units.'); return; }
             Navigator.pop(ctx);
             context.push('/checkout', extra: CheckoutArgs(
-              storeId: store.s('id'), storeName: store.s('name'), poolId: pool.s('id'),
+              storeId: store.s('id'), storeName: store.s('name'), poolId: pool.s('id'), depositPct: store.i('depositPct', 30),
               lines: [CheckoutLine(product.s('id'), product.s('name'), product.i('price_cents'), q, product.i('lead_days'))],
             ));
           }),

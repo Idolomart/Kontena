@@ -3,7 +3,7 @@ import * as o from "../src/lib/orders";
 import { uid } from "../src/lib/util";
 
 const { env } = await getPlatformProxy<any>();
-const E = { ...env, PLATFORM_FEE_PERCENT: "1.5", DEPOSIT_PERCENT: "30", USD_NGN: "1500", USD_GHS: "15", PAYSTACK_SECRET_KEY: "x", FOSSAPAY_API_KEY: "x", PLATFORM_FOSSA_CUSTOMER_ID: "c", PLATFORM_STELLAR_ADDRESS: "G" + "A".repeat(55) };
+const E = { ...env, PLATFORM_FEE_PERCENT: "1.5", DEPOSIT_PERCENT: "30", DEPOSIT_FIRST_PERCENT: "30", DEPOSIT_MID_PERCENT: "30", USD_NGN: "1500", USD_GHS: "15", PAYSTACK_SECRET_KEY: "x", FOSSAPAY_API_KEY: "x", PLATFORM_FOSSA_CUSTOMER_ID: "c", PLATFORM_STELLAR_ADDRESS: "G" + "A".repeat(55) };
 const db: D1Database = E.DB;
 let fails = 0;
 const eq = (n: string, a: unknown, b: unknown) => { const ok = JSON.stringify(a) === JSON.stringify(b); if (!ok) fails++; console.log(ok ? "PASS" : "FAIL", n, ok ? "" : `got ${JSON.stringify(a)} want ${JSON.stringify(b)}`); };

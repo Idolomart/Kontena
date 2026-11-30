@@ -15,7 +15,7 @@ const op = Keypair.random();
 const usdcIssuer = Keypair.random().publicKey(), ngnIssuer = Keypair.random().publicKey();
 const CONTRACT = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
 const E = {
-  ...env, PLATFORM_FEE_PERCENT: "1.5", DEPOSIT_PERCENT: "30", USD_NGN: "1500", USD_GHS: "15", PAYSTACK_SECRET_KEY: "x", FOSSAPAY_API_KEY: "x",
+  ...env, PLATFORM_FEE_PERCENT: "1.5", DEPOSIT_PERCENT: "30", DEPOSIT_FIRST_PERCENT: "30", DEPOSIT_MID_PERCENT: "30", USD_NGN: "1500", USD_GHS: "15", PAYSTACK_SECRET_KEY: "x", FOSSAPAY_API_KEY: "x",
   PLATFORM_FOSSA_CUSTOMER_ID: "c", PLATFORM_STELLAR_ADDRESS: "G" + "A".repeat(55), SITE_URL: "https://kontena.store", APP_URL: "https://kontena.store/app/#",
   ESCROW_CONTRACT_ID: CONTRACT, ESCROW_OPERATOR_SECRET: op.secret(), USDC_ASSET: `USDC:${usdcIssuer}`, NGN_ASSET: `NGN:${ngnIssuer}`, STELLAR_NETWORK: "testnet",
 };
