@@ -69,18 +69,24 @@ pub.get("/media/*", async (c) => {
   });
 });
 
-/** Share link: kontena.app/s/:slug. Crawlers get OG tags, people get sent to the app. */
+/** Share link: kontena.store/s/:slug. Link previews (WhatsApp, X, iMessage) read the tags here; people are sent into the app. */
 pub.get("/s/:slug", async (c) => {
   const slug = c.req.param("slug");
   const s = await c.env.DB.prepare("SELECT name,bio,logo_key FROM stores WHERE slug=? AND active=1").bind(slug).first<{ name: string; bio: string; logo_key: string | null }>();
   if (!s) return c.redirect(c.env.SITE_URL, 302);
   const esc = (x: string) => x.replace(/[&<>"]/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[m]!);
   const target = `${c.env.APP_URL}/#/s/${encodeURIComponent(slug)}`;
-  const img = s.logo_key ? `${new URL(c.req.url).origin}/media/${s.logo_key}` : "";
-  return c.html(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(s.name)} on Kontena</title>
+  const page = `${c.env.SITE_URL}/s/${encodeURIComponent(slug)}`;
+  const title = `${s.name} on Kontena`;
+  const desc = (s.bio || `Shop ${s.name} safely on Kontena. Your payment is held in escrow and the balance is released only after your goods are inspected.`).slice(0, 200);
+  const hasLogo = !!s.logo_key;
+  const img = hasLogo ? `${new URL(c.req.url).origin}/media/${s.logo_key}` : `${c.env.SITE_URL}/og.png`;
+  return c.html(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(title)}</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta property="og:title" content="${esc(s.name)} · Shop safely on Kontena"><meta property="og:description" content="${esc(s.bio || "Pay into escrow. Money is released only after your goods are inspected.")}">
+<meta name="description" content="${esc(desc)}">
 <link rel="icon" href="${c.env.SITE_URL}/favicon.png"><link rel="apple-touch-icon" href="${c.env.SITE_URL}/icons/Icon-192.png"><meta name="theme-color" content="#FF5B14">
-<meta property="og:image" content="${esc(img || `${c.env.SITE_URL}/icons/Icon-512.png`)}"><meta name="twitter:card" content="summary">
+<meta property="og:type" content="website"><meta property="og:site_name" content="Kontena"><meta property="og:url" content="${esc(page)}">
+<meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(desc)}"><meta property="og:image" content="${esc(img)}">
+<meta name="twitter:card" content="${hasLogo ? "summary" : "summary_large_image"}"><meta name="twitter:title" content="${esc(title)}"><meta name="twitter:description" content="${esc(desc)}"><meta name="twitter:image" content="${esc(img)}">
 <meta http-equiv="refresh" content="0;url=${esc(target)}"></head><body><a href="${esc(target)}">Open ${esc(s.name)}</a></body></html>`);
 });
