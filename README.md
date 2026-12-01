@@ -165,6 +165,3 @@ Android APK: see `docs/ANDROID.md`.
 - `docs/NAIRA_WALLET.md`: wallet ledger model and set-up checklist
 - `docs/ANDROID.md`: building and publishing the APK
 
-## Team
-
-Gideon Jeremiah Jones, software engineer and founder.
