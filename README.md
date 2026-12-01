@@ -45,6 +45,7 @@ Exits: `cancelled` (unpaid only) and `refunded` (failed inspection or a missed d
 | Escrow contract (`contracts/escrow`) | Holds USDC per order. Functions: `fund`, `accept`, `release`, `refund`, `expire`, `get`. |
 | Path payment | Converts naira to USDC with `pathPaymentStrictReceive` on Stellar's exchange. |
 | Fee sponsorship | Kontena's operator key signs escrow steps and pays network fees, so users never hold XLM. |
+| Supplier accounts | `ensureVendorAccount` creates a testnet account per supplier (derived key, 2 XLM reserve from the operator, USDC trustline) when they open a store or get their first order. |
 | Passkeys | Payments, releases and withdrawals can be confirmed with a fingerprint or face (WebAuthn). |
 | Explorer links | Each on-chain step shows a "View on Stellar" link to stellar.expert. |
 
@@ -58,7 +59,8 @@ Exits: `cancelled` (unpaid only) and `refunded` (failed inspection or a missed d
 
 - Kontena's operator key (the contract `admin`) can accept on a custodial supplier's behalf, release the balance, and trigger the inspection-failed `refund`. The inspection decision is therefore made by Kontena or by the buyer, not by the contract.
 - An order goes on-chain only when the supplier has a Stellar wallet. Otherwise it stays on the off-chain escrow in the app. The protection fee is always off-chain.
-- Wallets are custodial (FossaPay), so there are no seed phrases.
+- On testnet, every supplier gets a Stellar account that Kontena creates and manages for them (created with their store, with the USDC trustline). Their keys are derived from the operator secret, so suppliers never see a seed phrase, and Kontena controls those accounts. On mainnet suppliers must bring their own wallet. Buyers do not need a Stellar account: naira orders are converted to USDC by Kontena's operator. A buyer can optionally set up a FossaPay USDC wallet.
+- Withdrawing USDC that was paid straight to a supplier's Stellar account is not wired yet. Earnings paid through the in-app ledger can be withdrawn.
 
 ## Architecture
 
@@ -165,3 +167,6 @@ Android APK: see `docs/ANDROID.md`.
 - `docs/NAIRA_WALLET.md`: wallet ledger model and set-up checklist
 - `docs/ANDROID.md`: building and publishing the APK
 
+## Team
+
+Gideon Jeremiah Jones, software engineer and founder.

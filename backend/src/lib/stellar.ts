@@ -143,6 +143,65 @@ export async function convertNgnToUsdc(env: Env, usdCents: number, maxNairaKobo:
   return { hash, nairaSpent: best.source_amount, path: [ngnA.getCode(), ...path.map((p) => p.getCode()), usdc.getCode()] };
 }
 
+// ---------------- custodial supplier accounts (testnet) ----------------
+
+/**
+ * Suppliers receive USDC on Stellar, so each one gets an account Kontena manages for them. The keypair is derived
+ * from the operator secret and the user id (HMAC-SHA256), so nothing secret is stored in the database and the same
+ * supplier always maps to the same account. Testnet only: on mainnet suppliers must bring their own wallet.
+ */
+async function vendorKeypair(env: Env, userId: string): Promise<Keypair> {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(env.ESCROW_OPERATOR_SECRET!), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`kontena:vendor-account:${userId}`));
+  return Keypair.fromRawEd25519Seed(Buffer.from(sig));
+}
+
+type HorizonAccount = { balances: { asset_code?: string; asset_issuer?: string; asset_type: string; balance: string }[] };
+async function horizonAccount(env: Env, pub: string): Promise<HorizonAccount | null> {
+  const r = await fetch(`${horizonUrl(env)}/accounts/${pub}`);
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error(`Horizon ${r.status} for ${pub.slice(0, 6)}…`);
+  return (await r.json()) as HorizonAccount;
+}
+
+/**
+ * Creates (if needed) the supplier's Stellar account and its USDC trustline, then returns the address.
+ * Idempotent. Kontena's operator funds the account's reserve and pays the fees. Returns null when escrow is off or on mainnet.
+ */
+export async function ensureVendorAccount(env: Env, userId: string): Promise<string | null> {
+  if (!chainEnabled(env) || isMainnet(env)) return null;
+  const kp = await vendorKeypair(env, userId);
+  const usdc = parseAsset(env.USDC_ASSET!);
+  const trusts = (a: HorizonAccount | null) => !!a?.balances.some((b) => b.asset_code === usdc.getCode() && b.asset_issuer === usdc.getIssuer());
+  let acct = await horizonAccount(env, kp.publicKey());
+  if (!acct) {
+    const op = operator(env);
+    const tx = new TransactionBuilder(await loadAccount(env, op.publicKey()), { fee: BASE_FEE, networkPassphrase: passphrase(env) })
+      .addOperation(Operation.createAccount({ destination: kp.publicKey(), startingBalance: "2" }))
+      .setTimeout(60).build();
+    tx.sign(op);
+    await submitAndWait(env, tx);
+    for (let i = 0; i < 10 && !acct; i++) { acct = await horizonAccount(env, kp.publicKey()); if (!acct) await new Promise((r) => setTimeout(r, 1000)); }
+    if (!acct) throw new Error("Supplier account was created but is not visible yet");
+  }
+  if (!trusts(acct)) {
+    const tx = new TransactionBuilder(await loadAccount(env, kp.publicKey()), { fee: BASE_FEE, networkPassphrase: passphrase(env) })
+      .addOperation(Operation.changeTrust({ asset: usdc }))
+      .setTimeout(60).build();
+    tx.sign(kp);
+    await submitAndWait(env, tx);
+  }
+  return kp.publicKey();
+}
+
+/** USDC and XLM balances of any Stellar address, as decimal strings. */
+export async function balances(env: Env, address: string): Promise<{ usdc: string; xlm: string }> {
+  const a = await horizonAccount(env, address);
+  const usdc = parseAsset(env.USDC_ASSET!);
+  const find = (f: (b: HorizonAccount["balances"][number]) => boolean) => a?.balances.find(f)?.balance ?? "0";
+  return { usdc: find((b) => b.asset_code === usdc.getCode() && b.asset_issuer === usdc.getIssuer()), xlm: find((b) => b.asset_type === "native") };
+}
+
 // ---------------- fee sponsorship ----------------
 
 /**

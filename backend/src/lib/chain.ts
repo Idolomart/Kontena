@@ -20,10 +20,23 @@ const wanted = (status: string): ChainState =>
   : status === "refunded" ? "refunded"
   : "none";
 
+/** Gives a supplier their Stellar account (created on demand, idempotent) and saves the address on their profile. */
+export async function ensureVendorWallet(env: Env, userId: string): Promise<string | null> {
+  const row = await env.DB.prepare("SELECT stellar_address FROM users WHERE id=?").bind(userId).first<{ stellar_address: string | null }>();
+  if (row?.stellar_address) return row.stellar_address;
+  try {
+    const addr = await st.ensureVendorAccount(env, userId);
+    if (addr) await env.DB.prepare("UPDATE users SET stellar_address=? WHERE id=? AND stellar_address IS NULL").bind(addr, userId).run();
+    return addr;
+  } catch (e) {
+    console.error("supplier stellar account", userId, e);
+    return null;
+  }
+}
+
 async function parties(env: Env, o: Order) {
   const buyer = await env.DB.prepare("SELECT stellar_address FROM users WHERE id=?").bind(o.buyer_id).first<{ stellar_address: string | null }>();
-  const seller = await env.DB.prepare("SELECT stellar_address FROM users WHERE id=?").bind(o.vendor_id).first<{ stellar_address: string | null }>();
-  return { buyer: buyer?.stellar_address ?? null, seller: seller?.stellar_address ?? null };
+  return { buyer: buyer?.stellar_address ?? null, seller: await ensureVendorWallet(env, o.vendor_id) };
 }
 
 /** True when this order's supplier payouts and USDC refunds happen on-chain instead of in the internal ledger. */

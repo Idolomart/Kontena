@@ -3,6 +3,7 @@ import type { App } from "./types";
 import { bad, forbidden, notFound, now, slugify, uid } from "../lib/util";
 import { depositPercentFor, getOrder, vendorAccept, vendorReady } from "../lib/orders";
 import { checkProof } from "../lib/messages";
+import { ensureVendorWallet } from "../lib/chain";
 
 export const vendor = new Hono<App>();
 
@@ -26,6 +27,9 @@ vendor.post("/store", async (c) => {
       .bind(id, u.id, slug, b.name.trim(), b.bio ?? "", u.country, b.city ?? u.city ?? "", b.logoKey ?? null, b.coverKey ?? null, (b.category ?? "").slice(0, 60), (b.sellsOn ?? "").slice(0, 60), now()),
     c.env.DB.prepare("UPDATE users SET role='vendor' WHERE id=? AND role!='admin'").bind(u.id),
   ]);
+  // Give the supplier their Stellar account in the background so their first order can go on-chain.
+  const provisioning = ensureVendorWallet(c.env, u.id).then(() => undefined);
+  try { c.executionCtx.waitUntil(provisioning); } catch { await provisioning; }
   return c.json({ id, slug, link: `${c.env.SITE_URL}/s/${slug}` });
 });
 

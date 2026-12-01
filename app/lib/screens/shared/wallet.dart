@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import '../../core/api.dart';
 import '../../core/format.dart';
@@ -32,10 +33,8 @@ class WalletScreen extends ConsumerWidget {
           loading: () => const Loading(),
           error: (e, _) => ErrorBox(e, retry: () => ref.invalidate(walletProvider)),
           data: (w) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            if (vendor) _Earnings(w),
-            // Naira wallet for everyone: buyers fund and pay from it, suppliers can top up, receive refunds and withdraw
-            NairaWalletCard(w), const SizedBox(height: 14),
-            _UsdcCard(w),
+            // Two balances you swipe between: naira (everyone) and dollars (suppliers receive USDC here)
+            _BalanceSlider(w: w, vendor: vendor),
             if (vendor && w.list('withdrawals').isNotEmpty) ...[
               const SectionLabel('Withdrawals'),
               KtCard(child: Column(children: [for (final x in w.list('withdrawals')) _WithdrawalRow(x)])),
@@ -45,12 +44,108 @@ class WalletScreen extends ConsumerWidget {
               _Tip(Icons.bolt_rounded, 'Your Naira wallet pays for orders instantly and receives refunds the moment they are approved.'), const SizedBox(height: 12),
               _Tip(Icons.currency_exchange_rounded, 'The USDC wallet holds digital dollars. Use it to pay for orders without card fees.'),
               const SizedBox(height: 12),
-              _Tip(Icons.south_west_rounded, 'To add money, send USDC on the Stellar network to your address. Other networks will be lost.'),
+              if (w['custodial'] == true)
+                _Tip(Icons.shield_rounded, 'Your dollar balance sits in a Stellar account Kontena sets up for you. Escrow releases land here straight from the smart contract.')
+              else
+                _Tip(Icons.south_west_rounded, 'To add money, send USDC on the Stellar network to your address. Other networks will be lost.'),
               if (vendor) ...[const SizedBox(height: 12), _Tip(Icons.account_balance_rounded, 'Withdraw your earnings to a bank account, Mobile Money or any Stellar address.')],
             ])),
           ]),
         ),
       ]),
+    );
+  }
+}
+
+class _BalanceSlider extends StatefulWidget {
+  final Map<String, dynamic> w;
+  final bool vendor;
+  const _BalanceSlider({required this.w, required this.vendor});
+  @override
+  State<_BalanceSlider> createState() => _BalanceSliderState();
+}
+
+class _BalanceSliderState extends State<_BalanceSlider> {
+  int i = 0;
+  void _go(int n) => setState(() => i = n.clamp(0, 1));
+
+  @override
+  Widget build(BuildContext context) {
+    final w = widget.w;
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onHorizontalDragEnd: (d) {
+        final v = d.primaryVelocity ?? 0;
+        if (v < -250) {
+          _go(i + 1);
+        } else if (v > 250) {
+          _go(i - 1);
+        }
+      },
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          _BalanceTab('Naira', ngn(w.m('naira').i('balanceKobo')), i == 0, () => _go(0)),
+          const SizedBox(width: 10),
+          _BalanceTab('Dollar', usdStr(w.s('usdc', '0')), i == 1, () => _go(1)),
+        ]),
+        const SizedBox(height: 12),
+        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          for (var k = 0; k < 2; k++)
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              margin: const EdgeInsets.symmetric(horizontal: 3),
+              width: i == k ? 22 : 7, height: 7,
+              decoration: BoxDecoration(color: i == k ? KT.ink : KT.line, borderRadius: BorderRadius.circular(99)),
+            ),
+        ]),
+        const SizedBox(height: 12),
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 260),
+          transitionBuilder: (child, anim) => FadeTransition(
+            opacity: anim,
+            child: SlideTransition(position: Tween<Offset>(begin: const Offset(0.06, 0), end: Offset.zero).animate(anim), child: child),
+          ),
+          child: KeyedSubtree(
+            key: ValueKey(i),
+            child: i == 0
+                ? NairaWalletCard(w)
+                : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    if (widget.vendor) _Earnings(w),
+                    _UsdcCard(w),
+                  ]),
+          ),
+        ),
+        const SizedBox(height: 14),
+      ]),
+    );
+  }
+}
+
+class _BalanceTab extends StatelessWidget {
+  final String label;
+  final String amount;
+  final bool selected;
+  final VoidCallback onTap;
+  const _BalanceTab(this.label, this.amount, this.selected, this.onTap);
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: Material(
+        color: selected ? KT.ink : Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(20),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(label.toUpperCase(), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, letterSpacing: 1.1, color: selected ? const Color(0xFF9A9DA5) : KT.grey2)),
+              const SizedBox(height: 2),
+              Text(amount, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, letterSpacing: -0.6, color: selected ? Colors.white : KT.ink)),
+            ]),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -85,11 +180,12 @@ class _UsdcCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final has = w.s('address').isNotEmpty;
+    final custodial = w['custodial'] == true;
     return KtCard(padding: const EdgeInsets.all(22), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
         Container(width: 40, height: 40, decoration: BoxDecoration(color: KT.sky, borderRadius: BorderRadius.circular(14)), child: const Icon(Icons.currency_exchange_rounded, color: Color(0xFF2F6BFF))),
         const SizedBox(width: 12),
-        Expanded(child: Text('USDC wallet', style: KT.h3)),
+        Expanded(child: Text(custodial ? 'Dollar balance' : 'USDC wallet', style: KT.h3)),
         const Pill('Stellar', bg: KT.paper),
       ]),
       const SizedBox(height: 14),
@@ -100,10 +196,13 @@ class _UsdcCard extends ConsumerWidget {
       ] else ...[
         Text(usdStr(w.s('usdc', '0')), style: KT.h1.copyWith(fontSize: 36)),
         const SizedBox(height: 4),
-        Text('${w.s('xlm', '0')} XLM for network fees', style: KT.small),
+        Text(custodial ? 'USDC held on Stellar for you. Kontena pays every network fee.' : '${w.s('xlm', '0')} XLM for network fees', style: KT.small),
         const SizedBox(height: 16),
         Row(children: [
-          Expanded(child: KtButton('Receive', icon: Icons.qr_code_rounded, kind: BtnKind.soft, onPressed: () => _receive(context, w.s('address')))),
+          if (custodial && w.s('explorerUrl').isNotEmpty)
+            Expanded(child: KtButton('View on Stellar', icon: Icons.open_in_new_rounded, kind: BtnKind.soft, onPressed: () => launchUrl(Uri.parse(w.s('explorerUrl')), mode: LaunchMode.externalApplication)))
+          else
+            Expanded(child: KtButton('Receive', icon: Icons.qr_code_rounded, kind: BtnKind.soft, onPressed: () => _receive(context, w.s('address')))),
         ]),
       ],
     ]));

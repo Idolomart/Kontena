@@ -10,6 +10,7 @@ import { isAdmin } from "../lib/auth";
 import type { Env } from "../lib/env";
 import * as pk from "../lib/passkeys";
 import { sponsor } from "../lib/stellar";
+import * as st from "../lib/stellar";
 
 export const me = new Hono<App>();
 
@@ -109,11 +110,16 @@ me.get("/wallet", async (c) => {
 if (c.env.FOSSAPAY_WALLETS_ENABLED === "true" && u.fossa_customer_id && u.stellar_address) {
       try { const b = await fossa.stellarBalance(c.env, u.fossa_customer_id); usdc = b.usdc; xlm = b.xlm; } catch { /* show zero if provider is down */ }
   }
+  // Suppliers' Stellar accounts are managed by Kontena (no FossaPay customer), so read their balance from the network.
+  const custodial = !!u.stellar_address && !u.fossa_customer_id && st.chainEnabled(c.env);
+  if (custodial) {
+    try { const b = await st.balances(c.env, u.stellar_address!); usdc = b.usdc; xlm = b.xlm; } catch { /* show zero if the network is slow */ }
+  }
   const [available, locked] = await Promise.all([availableCents(c.env, u.id), lockedCents(c.env, u.id)]);
   const { results: withdrawals } = await c.env.DB.prepare("SELECT id,method,amount_cents,fiat_currency,fiat_minor,status,created_at FROM withdrawals WHERE user_id=? ORDER BY created_at DESC LIMIT 30").bind(u.id).all();
   const { results: accounts } = await c.env.DB.prepare("SELECT id,kind,currency,bank_name,account_number,account_name FROM payout_accounts WHERE user_id=?").bind(u.id).all();
   const [nairaBalance, nairaAccount, nairaEntries] = await Promise.all([walletBalance(c.env, u.id), virtualAccount(c.env, u.id), recentEntries(c.env, u.id, 30)]);
-  return c.json({ usdc, xlm, address: u.stellar_address, naira: { balanceKobo: nairaBalance, account: nairaAccount, entries: nairaEntries, refundTo: u.refund_to ?? "wallet" }, earnings: { availableCents: available, lockedCents: locked }, withdrawals, accounts });
+  return c.json({ usdc, xlm, address: u.stellar_address, custodial, explorerUrl: custodial ? `https://stellar.expert/explorer/${(c.env.STELLAR_NETWORK ?? "testnet") === "public" ? "public" : "testnet"}/account/${u.stellar_address}` : null, naira: { balanceKobo: nairaBalance, account: nairaAccount, entries: nairaEntries, refundTo: u.refund_to ?? "wallet" }, earnings: { availableCents: available, lockedCents: locked }, withdrawals, accounts });
 });
 
 // ---------- payout accounts ----------
