@@ -1,2 +1,4 @@
 # Cloudflare Pages. The Flutter web build lives under /app (built with --base-href /app/).
+# Store share links (/s/<store>) open a small page that hands the visitor to the app.
+/s/*     /s/index.html   200
 /app/*   /app/index.html   200
