@@ -25,7 +25,15 @@ class StorePage extends ConsumerStatefulWidget {
 
 class _StorePageState extends ConsumerState<StorePage> {
   final Map<String, int> cart = {};
+  final TextEditingController _search = TextEditingController();
   String? cat;
+  String q = '';
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
 
   int _subtotal(List<Map<String, dynamic>> products) {
     var t = 0;
@@ -88,7 +96,9 @@ class _StorePageState extends ConsumerState<StorePage> {
           final store = {...d.m('store'), 'depositPct': d.i('depositPct', 30)};
           final products = d.list('products');
           final cats = <String>{for (final p in products) if (p.s('category').isNotEmpty) p.s('category')}.toList();
-          final shown = cat == null ? products : [for (final p in products) if (p.s('category') == cat) p];
+          final byCat = cat == null ? products : [for (final p in products) if (p.s('category') == cat) p];
+          final qn = q.trim().toLowerCase();
+          final shown = qn.isEmpty ? byCat : [for (final p in byCat) if (p.s('name').toLowerCase().contains(qn)) p];
           final pools = d.list('pools');
           final subtotal = _subtotal(products);
           return Stack(children: [
@@ -96,8 +106,25 @@ class _StorePageState extends ConsumerState<StorePage> {
               color: KT.orange,
               onRefresh: () async => ref.refresh(storeProvider(widget.slug).future),
               child: ListView(padding: EdgeInsets.fromLTRB(20, 0, 20, subtotal > 0 ? 120 : 40), children: [
-                Constrain(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  _Header(store, onMessage: () => _message(store)),
+                Constrain(max: 1040, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  SizedBox(width: double.infinity, child: _Header(store, onMessage: () => _message(store))),
+                  const SizedBox(height: 28),
+                  Center(child: Text('Hi there! 👋\nWhat are you shopping for today?', textAlign: TextAlign.center, style: KT.h1.copyWith(fontSize: 30, height: 1.15))),
+                  const SizedBox(height: 18),
+                  Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 560), child: TextField(
+                    controller: _search,
+                    onChanged: (v) => setState(() => q = v),
+                    textInputAction: TextInputAction.search,
+                    decoration: InputDecoration(
+                      hintText: 'Find products',
+                      prefixIcon: const Icon(Icons.search_rounded),
+                      suffixIcon: q.isEmpty ? null : IconButton(icon: const Icon(Icons.close_rounded), onPressed: () { _search.clear(); setState(() => q = ''); }),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(99), borderSide: BorderSide.none),
+                      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(99), borderSide: const BorderSide(color: KT.line)),
+                      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(99), borderSide: const BorderSide(color: KT.ink, width: 1.5)),
+                    ),
+                  ))),
+                  const SizedBox(height: 8),
                   if (pools.isNotEmpty) ...[
                     const SectionLabel('Open group orders'),
                     for (final pl in pools) _PoolCard(pool: pl, product: products.firstWhere((p) => p.s('id') == pl.s('product_id'), orElse: () => {}),
@@ -114,8 +141,18 @@ class _StorePageState extends ConsumerState<StorePage> {
                   ])),
                   if (products.isEmpty)
                     const EmptyState(icon: Icons.inventory_2_outlined, title: 'No products yet', body: 'This supplier hasn\'t listed anything yet.')
+                  else if (shown.isEmpty)
+                    const EmptyState(icon: Icons.search_off_rounded, title: 'No matches', body: 'Try a different search or category.')
                   else
-                    for (final p in shown) _ProductTile(p, qty: cart[p.s('id')] ?? 0, onQty: (q) => _setQty(p, q), onAsk: () => _message(store, p)),
+                    LayoutBuilder(builder: (ctx, c) {
+                      final cols = c.maxWidth >= 900 ? 4 : (c.maxWidth >= 600 ? 3 : 2);
+                      const gap = 12.0;
+                      final w = (c.maxWidth - gap * (cols - 1)) / cols;
+                      return Wrap(spacing: gap, runSpacing: gap, children: [
+                        for (final p in shown)
+                          SizedBox(width: w, child: _ProductCard(p, qty: cart[p.s('id')] ?? 0, onQty: (n) => _setQty(p, n), onAsk: () => _message(store, p))),
+                      ]);
+                    }),
                   const SizedBox(height: 18),
                   KtCard(color: KT.mint, child: Row(children: [
                     const Icon(Icons.lock_rounded, color: KT.green),
@@ -161,71 +198,73 @@ class _Header extends StatelessWidget {
   const _Header(this.s, {required this.onMessage});
   @override
   Widget build(BuildContext context) {
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Row(children: [
-        ClipRRect(borderRadius: BorderRadius.circular(22), child: s.s('logo_key').isNotEmpty
-            ? Image.network(Api.mediaUrl(s.s('logo_key')), width: 72, height: 72, fit: BoxFit.cover, errorBuilder: (_, __, ___) => FaceAvatar(s.s('name'), size: 72))
-            : FaceAvatar(s.s('name'), size: 72)),
-        const SizedBox(width: 16),
-        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(s.s('name'), style: KT.h1.copyWith(fontSize: 26)),
-          const SizedBox(height: 6),
-          Wrap(spacing: 6, runSpacing: 6, children: [
-            if (s.b('verified')) const Pill('Verified', bg: KT.mint, fg: KT.green),
-            Pill(s.s('country') == 'GH' ? 'Ghana' : 'Nigeria'),
-            if (s.s('city').isNotEmpty) Pill(s.s('city')),
-          ]),
-        ])),
+    return Column(children: [
+      const SizedBox(height: 4),
+      ClipRRect(borderRadius: BorderRadius.circular(26), child: s.s('logo_key').isNotEmpty
+          ? Image.network(Api.mediaUrl(s.s('logo_key')), width: 84, height: 84, fit: BoxFit.cover, errorBuilder: (_, __, ___) => FaceAvatar(s.s('name'), size: 84))
+          : FaceAvatar(s.s('name'), size: 84)),
+      const SizedBox(height: 12),
+      Text(s.s('name'), textAlign: TextAlign.center, style: KT.h1.copyWith(fontSize: 28)),
+      const SizedBox(height: 8),
+      Wrap(alignment: WrapAlignment.center, spacing: 6, runSpacing: 6, children: [
+        if (s.b('verified')) const Pill('Verified', bg: KT.mint, fg: KT.green),
+        Pill(s.s('country') == 'GH' ? 'Ghana' : 'Nigeria'),
+        if (s.s('city').isNotEmpty) Pill(s.s('city')),
       ]),
-      if (s.s('bio').isNotEmpty) ...[const SizedBox(height: 14), Text(s.s('bio'), style: KT.body)],
+      if (s.s('bio').isNotEmpty) ...[const SizedBox(height: 12), Text(s.s('bio'), textAlign: TextAlign.center, style: KT.body)],
       const SizedBox(height: 14),
       KtButton('Message supplier', kind: BtnKind.soft, icon: Icons.chat_bubble_outline_rounded, expand: false, onPressed: onMessage),
     ]);
   }
 }
 
-class _ProductTile extends StatelessWidget {
+class _ProductCard extends StatelessWidget {
   final Map<String, dynamic> p;
   final int qty;
   final void Function(int) onQty;
   final VoidCallback onAsk;
-  const _ProductTile(this.p, {required this.qty, required this.onQty, required this.onAsk});
+  const _ProductCard(this.p, {required this.qty, required this.onQty, required this.onAsk});
   @override
   Widget build(BuildContext context) {
     final min = p.i('min_qty');
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: KtCard(
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          ClipRRect(borderRadius: BorderRadius.circular(16), child: p.s('image_key').isNotEmpty
-              ? Image.network(Api.mediaUrl(p.s('image_key')), width: 76, height: 76, fit: BoxFit.cover, errorBuilder: (_, __, ___) => _ph())
+    return KtCard(
+      padding: EdgeInsets.zero,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        ClipRRect(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          child: AspectRatio(aspectRatio: 1, child: p.s('image_key').isNotEmpty
+              ? Image.network(Api.mediaUrl(p.s('image_key')), fit: BoxFit.cover, errorBuilder: (_, __, ___) => _ph())
               : _ph()),
-          const SizedBox(width: 14),
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(p.s('name'), style: KT.h3),
-            if (p.s('description').isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2), child: Text(p.s('description'), maxLines: 2, overflow: TextOverflow.ellipsis, style: KT.body.copyWith(fontSize: 13))),
-            const SizedBox(height: 6),
-            Text('${usdShort(p.i('price_cents'))} each · min $min · ~${p.i('lead_days')} days', style: KT.small),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(p.s('name'), maxLines: 2, overflow: TextOverflow.ellipsis, style: KT.h3),
+            const SizedBox(height: 4),
+            Text(usdShort(p.i('price_cents')), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
+            const SizedBox(height: 2),
+            Text('Min $min · ~${p.i('lead_days')} days', style: KT.small),
             const SizedBox(height: 10),
-            qty == 0
-                ? Wrap(spacing: 8, runSpacing: 8, children: [
-                    KtButton('Add $min', kind: BtnKind.soft, expand: false, onPressed: () => onQty(min)),
-                    KtButton('Ask', kind: BtnKind.ghost, icon: Icons.chat_bubble_outline_rounded, expand: false, onPressed: onAsk),
-                  ])
-                : Row(children: [
-                    _Step(Icons.remove_rounded, () => onQty(qty - (qty > min ? 1 : min))),
-                    SizedBox(width: 56, child: Text('$qty', textAlign: TextAlign.center, style: KT.h3)),
-                    _Step(Icons.add_rounded, () => onQty(qty + 1)),
-                    const Spacer(),
-                    Text(usd(qty * p.i('price_cents')), style: KT.h3),
-                  ]),
-          ])),
-        ]),
-      ),
+            if (qty == 0) ...[
+              KtButton('Add $min', kind: BtnKind.soft, onPressed: () => onQty(min)),
+              const SizedBox(height: 8),
+              KtButton('Ask', kind: BtnKind.ghost, icon: Icons.chat_bubble_outline_rounded, onPressed: onAsk),
+            ] else ...[
+              Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                _Step(Icons.remove_rounded, () => onQty(qty - (qty > min ? 1 : min))),
+                Text('$qty', style: KT.h3),
+                _Step(Icons.add_rounded, () => onQty(qty + 1)),
+              ]),
+              const SizedBox(height: 8),
+              Text(usd(qty * p.i('price_cents')), style: KT.h3),
+            ],
+          ]),
+        ),
+      ]),
     );
   }
 
-  Widget _ph() => Container(width: 76, height: 76, color: KT.peach, child: const Icon(Icons.inventory_2_rounded, color: KT.orange));
+  Widget _ph() => Container(color: KT.peach, child: const Center(child: Icon(Icons.inventory_2_rounded, color: KT.orange, size: 36)));
 }
 
 class _Step extends StatelessWidget {

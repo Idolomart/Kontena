@@ -1,3 +1,4 @@
 {
-    "cmake.sourceDirectory": "/Users/mac/Developer/kontena/windows"
+    "cmake.sourceDirectory": "/Users/mac/Developer/kontena/windows",
+    "liveServer.settings.port": 5502
 }
